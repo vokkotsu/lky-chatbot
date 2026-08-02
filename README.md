@@ -85,7 +85,7 @@ This project includes a built-in evaluation mindset for assessing:
 2. **Groundedness (Hallucination Score)**: An LLM-as-a-Judge would score this high, as the system refuses fabricated answers and strictly uses context.
 
 ---
-
+```
 ## 📁 Project Structure
 
 lky-chatbot/
@@ -96,7 +96,7 @@ lky-chatbot/
 ├── retrieve_and_generate.py # Main RAG loop with Guardrail and Groq generation
 ├── requirements.txt        # Python dependencies
 └── README.md               # Project documentation
-
+```
 ---
 
 ## 📄 License & Sources
