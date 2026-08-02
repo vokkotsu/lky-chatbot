@@ -58,6 +58,22 @@ python retrieve_and_generate.py
 
 ---
 
+## 📸 Demo Screenshots
+
+I have included two demo screenshots in the `assets/` folder of this repository.
+
+**ss1 - Grounded Question Success**
+![ss1 - Volunteer Force Success](assets/ss1.png)
+> **User:** What is your view on the Volunteer Force?
+> Shows the terminal `DEBUG: Highest Similarity Score = 0.49` and the bot successfully answering in LKY's voice with a proper date citation.
+
+**ss2 - Hard Guardrail Refusal**
+![ss2 - AI Refusal](assets/ss2.png)
+> **User:** What is your opinion on artificial intelligence?
+> Shows the terminal `DEBUG: Highest Similarity Score = 0.36` (or similar low score) and the bot correctly refusing with: `I have no documented view on this topic in my public speeches.`
+
+---
+
 ## 📸 Usage Examples (Live Terminal Transcripts)
 
 **✅ Grounded Question (Passes Guardrail):**
