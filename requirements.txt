@@ -1,7 +1,8 @@
 chromadb
 sentence-transformers
-groq
+google-genai
 python-dotenv
 pypdf
 langchain-text-splitters
 tiktoken
+streamlit

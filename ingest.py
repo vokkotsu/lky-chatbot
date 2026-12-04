@@ -1,138 +1,223 @@
 import os
 import re
-import json
+from typing import Dict, List, Tuple
+
 import chromadb
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 import tiktoken
 from dotenv import load_dotenv
 
 load_dotenv()
 
-PDF_DIR = "data" 
-CHROMA_PATH = "./chroma_db" 
+DATA_DIR = "data"
+CHROMA_PATH = "./chroma_db"
+COLLECTION_NAME = "lky_speeches"
+EMBEDDING_MODEL_NAME = "BAAI/bge-small-en-v1.5"
+SUPPORTED_EXTENSIONS = (".pdf", ".txt", ".md")
 
-# 1. Load Embedding Model
-print("Loading embedding model...")
-embedding_model = SentenceTransformer("BAAI/bge-small-en-v1.5")
 
-# 2. Setup Chunker
+def load_embedding_model() -> SentenceTransformer:
+    """Load the local embedding model used for both ingestion and retrieval."""
+    return SentenceTransformer(EMBEDDING_MODEL_NAME)
+
+
 tokenizer = tiktoken.get_encoding("cl100k_base")
+
+
 def length_function(text: str) -> int:
     return len(tokenizer.encode(text))
+
 
 text_splitter = RecursiveCharacterTextSplitter(
     chunk_size=500,
     chunk_overlap=50,
     length_function=length_function,
-    separators=["\n\n", "\n", ".", "!"],
+    separators=["\n\n", "\n", ". ", "!", "?", " "],
 )
 
-# 3. UPDATED CLEANER (Handles both backslashed and standalone .doc strings)
-def clean_transcript(text):
-    text = re.sub(r'===== Page \d+ =====', '', text)
-    # Catch folder paths with backslashes
-    text = re.sub(r'[a-zA-Z0-9_]+\\[a-zA-Z0-9_]+\\[a-zA-Z0-9_]+\.doc', '', text)
-    # Catch standalone .doc filenames (e.g. lky1108.doc)
-    text = re.sub(r'[a-zA-Z0-9_]+\.doc', '', text)
-    text = re.sub(r'National Archives of Singapore', '', text)
-    text = re.sub(r'\[file content (begin|end)\]', '', text)
-    return re.sub(r'\n\s*\n', '\n\n', text).strip()
 
-# 4. UPDATED METADATA PARSER (Looks for exact keywords)
-def parse_metadata(filename, raw_first_page):
-    date_match = re.search(r'(\d{4})(\d{2})(\d{2})', filename)
-    date = f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}" if date_match else "Unknown"
-    
-    clean_first_page = clean_transcript(raw_first_page)
-    lines = [l.strip() for l in clean_first_page.split('\n') if l.strip()]
-    
-    # Smart title extraction: Look for the official speech header keywords
-    title = filename
-    for line in lines:
-        upper_line = line.upper()
-        if "TRANSCRIPT OF" in upper_line or "SPEECH BY" in upper_line or "PRESS CONFERENCE" in upper_line:
-            if len(line) > 15:  # Make sure it's not a tiny random string
+def clean_transcript(text: str) -> str:
+    """Remove common OCR/archive artifacts while preserving readable transcript text."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"===== Page \d+ =====", "", text)
+    # Catch folder paths with backslashes and standalone .doc filenames.
+    text = re.sub(r"[a-zA-Z0-9_]+\\[a-zA-Z0-9_]+\\[a-zA-Z0-9_]+\.doc", "", text)
+    text = re.sub(r"[a-zA-Z0-9_./\\-]+\.doc\b", "", text)
+    text = re.sub(r"National Archives of Singapore", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\[file content (begin|end)\]", "", text, flags=re.IGNORECASE)
+    # Collapse excessive whitespace but keep paragraph breaks.
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _extract_date_from_filename(filename: str) -> str:
+    # Supports YYYY-MM-DD or YYYYMMDD in filenames.
+    iso_match = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", filename)
+    if iso_match:
+        return f"{iso_match.group(1)}-{iso_match.group(2)}-{iso_match.group(3)}"
+    compact_match = re.search(r"\b(\d{4})(\d{2})(\d{2})\b", filename)
+    if compact_match:
+        return f"{compact_match.group(1)}-{compact_match.group(2)}-{compact_match.group(3)}"
+    year_match = re.search(r"\b(19\d{2}|20\d{2})\b", filename)
+    if year_match:
+        return f"{year_match.group(1)}-01-01"
+    return "Unknown"
+
+
+def _title_from_filename(filename: str) -> str:
+    stem = os.path.splitext(filename)[0]
+    stem = re.sub(r"^(\d{4}-\d{2}-\d{2}|\d{8})[_\-\s]*", "", stem)
+    stem = stem.replace("_", " ").replace("-", " ").strip()
+    stem = re.sub(r"\s+", " ", stem)
+    return stem if stem else os.path.splitext(filename)[0]
+
+
+def _extract_header_field(lines: List[str], field_name: str) -> str:
+    pattern = re.compile(rf"^{field_name}\s*:\s*(.+)$", re.IGNORECASE)
+    for line in lines[:20]:
+        match = pattern.match(line.strip())
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def parse_metadata(filename: str, raw_text: str) -> Dict[str, str]:
+    """Extract source metadata from filename and leading header lines."""
+    clean_text = clean_transcript(raw_text)
+    lines = [line.strip() for line in clean_text.split("\n") if line.strip()]
+
+    date = _extract_header_field(lines, "date") or _extract_date_from_filename(filename)
+    # Normalize common date formats to YYYY-MM-DD when possible.
+    date_match = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", date)
+    if date_match:
+        date = f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}"
+    else:
+        compact = re.search(r"\b(\d{4})(\d{2})(\d{2})\b", date)
+        if compact:
+            date = f"{compact.group(1)}-{compact.group(2)}-{compact.group(3)}"
+
+    title = _extract_header_field(lines, "title")
+    if not title:
+        # Smart title extraction for archival transcripts.
+        for line in lines[:40]:
+            upper = line.upper()
+            if (
+                "TRANSCRIPT OF" in upper
+                or "SPEECH BY" in upper
+                or "PRESS CONFERENCE" in upper
+                or "NATIONAL DAY RALLY" in upper
+            ) and len(line) > 15:
                 title = line
                 break
-                
-    if len(title) > 200: title = title[:200] + "..."
+    if not title:
+        title = _title_from_filename(filename)
+
+    title = re.sub(r"\s+", " ", title).strip()
+    if len(title) > 200:
+        title = title[:197] + "..."
+
     return {"source_file": filename, "date": date, "title": title}
 
-# 5. Smart File Extractor
-def extract_text_from_file(file_path):
-    full_text = ""
-    first_page_text = ""
-    
-    if file_path.lower().endswith('.pdf'):
+
+def extract_text_from_file(file_path: str) -> str:
+    """Read and clean text from supported transcript formats."""
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".pdf":
         reader = PdfReader(file_path)
-        for i, page in enumerate(reader.pages):
-            page_text = page.extract_text()
-            if i == 0: first_page_text = page_text
-            full_text += page_text + "\n"
-    else:
-        with open(file_path, 'r', encoding='utf-8') as f:
-            full_text = f.read()
-            first_page_text = full_text[:500]
-            
-    return clean_transcript(full_text), first_page_text
+        pages = []
+        for page in reader.pages:
+            pages.append(page.extract_text() or "")
+        return clean_transcript("\n".join(pages))
 
-# 6. ChromaDB Ingestion
-def process_files_with_chroma():
-    if not os.path.exists(PDF_DIR):
-        print(f"Error: Directory '{PDF_DIR}' not found.")
-        return
+    if ext in (".txt", ".md"):
+        with open(file_path, "r", encoding="utf-8") as f:
+            return clean_transcript(f.read())
 
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    raise ValueError(f"Unsupported file type: {ext}")
+
+
+def chunk_document(text: str) -> List[str]:
+    if not text.strip():
+        return []
+    return [chunk.strip() for chunk in text_splitter.split_text(text) if chunk.strip()]
+
+
+def get_collection(client: chromadb.PersistentClient):
     try:
-        client.delete_collection("lky_speeches")
-    except:
+        client.delete_collection(COLLECTION_NAME)
+    except Exception:
         pass
-    collection = client.create_collection(name="lky_speeches")
+    return client.create_collection(name=COLLECTION_NAME)
 
-    files = [f for f in os.listdir(PDF_DIR) if f.lower().endswith(('.pdf', '.txt'))]
+
+def ingest_documents(data_dir: str = DATA_DIR, chroma_path: str = CHROMA_PATH) -> Dict[str, int]:
+    """Ingest supported transcript files into ChromaDB. Returns summary stats."""
+    if not os.path.exists(data_dir):
+        raise FileNotFoundError(f"Data directory '{data_dir}' not found.")
+
+    files = sorted(
+        f for f in os.listdir(data_dir) if f.lower().endswith(SUPPORTED_EXTENSIONS)
+    )
+    if not files:
+        raise FileNotFoundError(
+            f"No supported files found in '{data_dir}'. Add .txt, .md, or .pdf transcripts."
+        )
+
+    print(f"Loading embedding model ({EMBEDDING_MODEL_NAME})...")
+    embedding_model = load_embedding_model()
+    client = chromadb.PersistentClient(path=chroma_path)
+    collection = get_collection(client)
+
+    stats = {"files": 0, "chunks": 0}
     print(f"Found {len(files)} files to process.")
 
-    for file in files:
-        file_path = os.path.join(PDF_DIR, file)
-        print(f"Processing {file}...")
+    for filename in files:
+        file_path = os.path.join(data_dir, filename)
+        print(f"Processing {filename}...")
         try:
-            text, first_page = extract_text_from_file(file_path)
-            if not text.strip(): continue
-            
-            metadata = parse_metadata(file, first_page)
-            chunks = text_splitter.split_text(text)
-            
-            if not chunks: continue
+            text = extract_text_from_file(file_path)
+            if not text:
+                print(f"  Skipped {filename}: no extractable text.")
+                continue
 
-            ids, documents, metadatas, embeddings = [], [], [], []
+            metadata = parse_metadata(filename, text)
+            chunks = chunk_document(text)
+            if not chunks:
+                print(f"  Skipped {filename}: no chunks produced.")
+                continue
+
+            ids: List[str] = []
+            documents: List[str] = []
+            metadatas: List[Dict[str, object]] = []
+            embeddings: List[List[float]] = []
 
             for i, chunk in enumerate(chunks):
-                embedding = embedding_model.encode(f"passage: {chunk}").tolist()
-                
                 ids.append(f"{metadata['source_file']}_{i}")
                 documents.append(chunk)
-                metadatas.append({
-                    "source_file": metadata['source_file'], 
-                    "date": metadata['date'], 
-                    "title": metadata['title'], 
-                    "chunk_index": i
-                })
-                embeddings.append(embedding)
+                metadatas.append(
+                    {
+                        "source_file": metadata["source_file"],
+                        "date": metadata["date"],
+                        "title": metadata["title"],
+                        "chunk_index": i,
+                    }
+                )
+                # BGE models perform best with explicit passage/query prefixes.
+                embeddings.append(embedding_model.encode(f"passage: {chunk}").tolist())
 
-            collection.add(
-                ids=ids,
-                documents=documents,
-                metadatas=metadatas,
-                embeddings=embeddings
-            )
-            print(f"Inserted {len(chunks)} chunks for {file}")
-
+            collection.add(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+            stats["files"] += 1
+            stats["chunks"] += len(chunks)
+            print(f"  Inserted {len(chunks)} chunks ({metadata['date']} | {metadata['title']})")
         except Exception as e:
-            print(f"Error processing {file}: {e}")
-            
-    print("Ingestion complete. ChromaDB saved to ./chroma_db folder.")
+            print(f"  Error processing {filename}: {e}")
+
+    print(f"Ingestion complete. Indexed {stats['chunks']} chunks from {stats['files']} files into {chroma_path}.")
+    return stats
+
 
 if __name__ == "__main__":
-    process_files_with_chroma()
+    ingest_documents()
