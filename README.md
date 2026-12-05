@@ -11,8 +11,7 @@ The app is designed to stay source-bound: it retrieves relevant transcript chunk
 - **Cited responses**: grounded answers include exact citations in `[Speech Title, YYYY-MM-DD]` format.
 - **Local retrieval stack**: `BAAI/bge-small-en-v1.5` embeddings + persistent ChromaDB.
 - **Gemini generation**: uses `gemini-3.1-flash-lite` for grounded answer generation.
-- **Streamlit UI**: chat interface with sample questions and a retrieval/guardrail debug panel.
-- **CLI + evaluation suite**: quick terminal chat and automated checks for retrieval/refusal behavior.
+- **CLI + evaluation suite**: interactive terminal chat and automated checks for retrieval/refusal behavior.
 
 ## How It Works
 
@@ -25,7 +24,7 @@ flowchart TD
     D -- Yes --> F[Build grounded context]
     F --> G[Gemini generates answer<br/>LKY persona + rules]
     G --> H[Answer + exact citations]
-    E --> I[UI / CLI output]
+    E --> I[CLI output]
     H --> I
 ```
 
@@ -33,14 +32,12 @@ flowchart TD
 
 ```text
 lky-chatbot/
-├── app.py                     # Streamlit entrypoint
 ├── ingest.py                  # CLI ingestion entrypoint
 ├── retrieve_and_generate.py   # CLI + backwards-compatible RAG exports
 ├── evaluate.py                # Automated evaluation suite
 ├── requirements.txt
 ├── .env.example
 ├── data/                      # Transcript corpus (.txt, .md, .pdf)
-├── assets/                    # Demo screenshots
 ├── chroma_db/                 # Local vector index (generated)
 └── src/
     ├── config.py              # Paths, model names, thresholds, constants
@@ -49,12 +46,10 @@ lky-chatbot/
     ├── ingestion/
     │   ├── parser.py          # File parsing, cleaning, metadata extraction
     │   └── indexer.py         # Chunking, embedding, Chroma indexing
-    ├── rag/
-    │   ├── retriever.py       # Cached model/collection loading + retrieval
-    │   ├── guardrail.py       # Similarity threshold guardrail
-    │   └── generator.py       # Gemini generation + ask_lky() orchestration
-    └── ui/
-        └── components.py      # Streamlit UI components
+    └── rag/
+        ├── retriever.py       # Cached model/collection loading + retrieval
+        ├── guardrail.py       # Similarity threshold guardrail
+        └── generator.py       # Gemini generation + ask_lky() orchestration
 ```
 
 ## Setup
@@ -90,14 +85,6 @@ python ingest.py
 This reads supported transcripts from `data/`, cleans and chunks them, creates embeddings with the BGE `passage:` prefix, and stores them in `./chroma_db`.
 
 ## Usage
-
-### Run the Streamlit app
-
-```bash
-streamlit run app.py
-```
-
-The UI includes sample questions, chat history, and a **“🔍 RAG Retrieval & Guardrail”** panel that shows the top similarity score and retrieved chunks.
 
 ### Run the CLI
 
@@ -145,14 +132,6 @@ I have not addressed this specific matter in my public speeches or writings, and
 ```
 
 This refusal is returned when retrieval confidence is too low (top similarity `< 0.30`).
-
-## Screenshots
-
-**Grounded answer**  
-![Grounded answer](assets/ss1.png)
-
-**Guardrail refusal**  
-![Guardrail refusal](assets/ss2.png)
 
 ## Notes
 
