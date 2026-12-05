@@ -74,18 +74,20 @@ def handle_question(question: str) -> None:
 
     _append_message("user", question, None)
 
-    # Friendly preflight checks for common setup issues.
+    # Friendly preflight: auto-build the index on a fresh deploy (e.g. Streamlit Cloud).
     if not os.path.exists(CHROMA_PATH):
-        answer = (
-            "The local ChromaDB index was not found. Run `python ingest.py` first to build "
-            "the vector database from the `data/` transcripts."
-        )
-        _append_message(
-            "assistant",
-            answer,
-            {"sources": [], "max_score": 0.0, "refused": True},
-        )
-        return
+        with st.spinner("Building the vector index from data/ (first launch only)..."):
+            try:
+                from src.rag.retriever import ensure_index_ready
+
+                ensure_index_ready()
+            except Exception as e:
+                _append_message(
+                    "assistant",
+                    f"Could not build the local index automatically: {e}",
+                    {"sources": [], "max_score": 0.0, "refused": True},
+                )
+                return
 
     if not os.getenv("GEMINI_API_KEY"):
         # We can still run retrieval/guardrail; ask_lky will refuse only on weak retrieval,

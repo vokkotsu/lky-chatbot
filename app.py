@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+# Streamlit Community Cloud (Linux) ships an older system sqlite3; ChromaDB needs >=3.35.
+# Swap in pysqlite3 when available. No-op on Windows/local runs where it isn't installed.
+try:
+    __import__("pysqlite3")
+    import sys
+
+    sys.modules["sqlite3"] = sys.modules.pop("pysqlite3")
+except Exception:
+    pass
+
 # Prevent Streamlit's local-source watcher from traversing torch.classes.
 try:
     import torch

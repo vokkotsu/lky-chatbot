@@ -6,3 +6,4 @@ pypdf
 langchain-text-splitters
 tiktoken
 streamlit
+pysqlite3-binary; sys_platform == "linux"

@@ -16,12 +16,14 @@ os.environ.setdefault("POSTHOG_DISABLED", "True")
 for _logger_name in ("chromadb.telemetry", "chromadb.telemetry.product.posthog"):
     logging.getLogger(_logger_name).setLevel(logging.CRITICAL)
 
-from src.config import CHROMA_PATH, COLLECTION_NAME, EMBEDDING_MODEL_NAME, TOP_K
+from src.config import CHROMA_PATH, COLLECTION_NAME, DATA_PATH, EMBEDDING_MODEL_NAME, TOP_K
 
 _embedding_model = None
 _collection = None
 _embedding_model_lock = Lock()
 _collection_lock = Lock()
+_ingest_lock = Lock()
+_ingest_attempted = False
 
 
 def get_embedding_model():
@@ -36,6 +38,39 @@ def get_embedding_model():
     return _embedding_model
 
 
+def _collection_ready() -> bool:
+    """Return True when the Chroma dir exists and contains the target collection."""
+    if not os.path.isdir(CHROMA_PATH):
+        return False
+    try:
+        import chromadb
+        from chromadb.config import Settings
+
+        client = chromadb.PersistentClient(
+            path=CHROMA_PATH,
+            settings=Settings(anonymized_telemetry=False),
+        )
+        names = [c.name for c in client.list_collections()]
+        return COLLECTION_NAME in names
+    except Exception:
+        return False
+
+
+def ensure_index_ready() -> None:
+    """Build the vector index on first launch if it's missing (e.g. fresh cloud deploy)."""
+    global _ingest_attempted
+    if _collection_ready():
+        return
+    with _ingest_lock:
+        if _ingest_attempted or _collection_ready():
+            _ingest_attempted = True
+            return
+        _ingest_attempted = True
+        from src.ingestion.indexer import ingest_documents
+
+        ingest_documents(data_dir=DATA_PATH, chroma_path=CHROMA_PATH)
+
+
 def get_collection():
     """Lazily connect to the local ChromaDB collection (first use only)."""
     global _collection
@@ -48,6 +83,8 @@ def get_collection():
                 # Re-apply in case chromadb configured loggers on import.
                 for _logger_name in ("chromadb.telemetry", "chromadb.telemetry.product.posthog"):
                     logging.getLogger(_logger_name).setLevel(logging.CRITICAL)
+
+                ensure_index_ready()
 
                 client = chromadb.PersistentClient(
                     path=CHROMA_PATH,
