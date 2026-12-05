@@ -2,6 +2,8 @@
 
 A Retrieval-Augmented Generation (RAG) chatbot that answers questions in the voice of Lee Kuan Yew, grounded in a local corpus of historical speeches and interview transcripts.
 
+**Live demo:** https://lky-chatbot.streamlit.app/
+
 The app is designed to stay source-bound: it retrieves relevant transcript chunks from ChromaDB, applies a hard similarity guardrail, and only generates an answer when the retrieved record is strong enough. When the question is off-topic or unsupported, it refuses instead of guessing.
 
 ## Features
