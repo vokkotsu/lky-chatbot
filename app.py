@@ -12,7 +12,6 @@ except Exception:
 
 import streamlit as st
 
-from src.rag.retriever import get_collection, get_embedding_model
 from src.ui.components import (
     handle_pending_question,
     init_chat_state,
@@ -28,16 +27,9 @@ st.set_page_config(
 )
 
 
-@st.cache_resource(show_spinner=False)
-def load_retrieval_resources():
-    """Load and cache the embedding model and Chroma collection once per process."""
-    return get_embedding_model(), get_collection()
-
-
 def main() -> None:
     """Render the Streamlit app."""
     init_chat_state()
-    load_retrieval_resources()
 
     st.markdown(
         """

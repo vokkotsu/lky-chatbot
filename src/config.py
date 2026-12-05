@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
+
+# Disable Chroma/PostHog telemetry as early as possible (before chromadb import).
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+os.environ.setdefault("CHROMA_TELEMETRY", "False")
+os.environ.setdefault("POSTHOG_DISABLED", "True")
+
+# Silence Chroma telemetry loggers (including PostHog capture errors).
+for _logger_name in ("chromadb.telemetry", "chromadb.telemetry.product.posthog"):
+    logging.getLogger(_logger_name).setLevel(logging.CRITICAL)
 
 from dotenv import load_dotenv
 

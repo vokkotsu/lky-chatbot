@@ -2,39 +2,58 @@
 
 from __future__ import annotations
 
+import logging
 import os
+from threading import Lock
 from typing import Any, Dict, List
 
 # Disable ChromaDB telemetry before importing chromadb.
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+os.environ.setdefault("CHROMA_TELEMETRY", "False")
+os.environ.setdefault("POSTHOG_DISABLED", "True")
 
-import chromadb
-from chromadb.config import Settings
-from sentence_transformers import SentenceTransformer
+# Silence noisy Chroma/PostHog telemetry errors in terminal output.
+for _logger_name in ("chromadb.telemetry", "chromadb.telemetry.product.posthog"):
+    logging.getLogger(_logger_name).setLevel(logging.CRITICAL)
 
 from src.config import CHROMA_PATH, COLLECTION_NAME, EMBEDDING_MODEL_NAME, TOP_K
 
-_embedding_model: SentenceTransformer | None = None
+_embedding_model = None
 _collection = None
+_embedding_model_lock = Lock()
+_collection_lock = Lock()
 
 
-def get_embedding_model() -> SentenceTransformer:
-    """Lazily load and cache the embedding model."""
+def get_embedding_model():
+    """Lazily load and cache the embedding model (first use only)."""
     global _embedding_model
     if _embedding_model is None:
-        _embedding_model = SentenceTransformer(EMBEDDING_MODEL_NAME)
+        with _embedding_model_lock:
+            if _embedding_model is None:
+                from sentence_transformers import SentenceTransformer
+
+                _embedding_model = SentenceTransformer(EMBEDDING_MODEL_NAME)
     return _embedding_model
 
 
 def get_collection():
-    """Lazily connect to the local ChromaDB collection."""
+    """Lazily connect to the local ChromaDB collection (first use only)."""
     global _collection
     if _collection is None:
-        client = chromadb.PersistentClient(
-            path=CHROMA_PATH,
-            settings=Settings(anonymized_telemetry=False),
-        )
-        _collection = client.get_collection(COLLECTION_NAME)
+        with _collection_lock:
+            if _collection is None:
+                import chromadb
+                from chromadb.config import Settings
+
+                # Re-apply in case chromadb configured loggers on import.
+                for _logger_name in ("chromadb.telemetry", "chromadb.telemetry.product.posthog"):
+                    logging.getLogger(_logger_name).setLevel(logging.CRITICAL)
+
+                client = chromadb.PersistentClient(
+                    path=CHROMA_PATH,
+                    settings=Settings(anonymized_telemetry=False),
+                )
+                _collection = client.get_collection(COLLECTION_NAME)
     return _collection
 
 

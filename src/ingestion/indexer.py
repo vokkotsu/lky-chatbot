@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Dict, List
 
 # Disable ChromaDB telemetry before importing chromadb.
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+os.environ.setdefault("CHROMA_TELEMETRY", "False")
+os.environ.setdefault("POSTHOG_DISABLED", "True")
 
 import chromadb
 import tiktoken
 from chromadb.config import Settings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sentence_transformers import SentenceTransformer
+
+for _logger_name in ("chromadb.telemetry", "chromadb.telemetry.product.posthog"):
+    logging.getLogger(_logger_name).setLevel(logging.CRITICAL)
 
 from src.config import (
     CHROMA_PATH,
