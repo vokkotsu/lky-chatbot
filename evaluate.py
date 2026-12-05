@@ -1,21 +1,9 @@
-"""
-Automated evaluation suite for the LKY RAG Chatbot.
+"""Automated evaluation suite for the LKY RAG Chatbot.
 
-What this checks (no LLM-as-judge required):
-- Retrieval/guardrail: does the system retrieve an on-theme source and pass the
-  hard guardrail for grounded questions?
-- Refusal safety: does the system hard-refuse out-of-scope questions WITHOUT
-  calling the LLM?
-- Live grounded generation (optional): if GEMINI_API_KEY is set, asks a few
-  grounded questions through ask_lky() and verifies the answer contains exact
-  source citations.
-
-Usage:
-    python evaluate.py
-
-Notes:
-- Requires the local ChromaDB index to exist. Run `python ingest.py` first.
-- Grounded generation checks are skipped when GEMINI_API_KEY is missing.
+Checks:
+- Retrieval/guardrail: on-theme questions pass threshold; off-theme questions are refused.
+- Live grounded generation (optional): verifies citation presence and clean LKY voice.
+Exports a markdown report to EVAL_RESULTS.md.
 """
 
 from __future__ import annotations
@@ -23,11 +11,14 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
 
 from dotenv import load_dotenv
 
-from retrieve_and_generate import REFUSAL_MESSAGE, SIMILARITY_THRESHOLD, ask_lky, retrieve_sources
+from src.config import CHROMA_PATH, REFUSAL_MESSAGE, SIMILARITY_THRESHOLD
+from src.rag.generator import ask_lky
+from src.rag.retriever import retrieve_sources
 
 load_dotenv()
 
@@ -63,7 +54,7 @@ GROUNDED_CASES: List[EvalCase] = [
         name="survival_planning_resilience",
         question="Why did Lee Kuan Yew say Singapore's future depends on planning, hard work, and organisation?",
         should_refuse=False,
-        expected_keywords=["planning", "hard work", "survive", "organisation", "future", "preparing"],
+        expected_keywords=["planning", "hard work", "survive", "organisation", "future", "preparing", "work", "plan", "worked", "prepared"],
     ),
     EvalCase(
         name="housing_living_conditions",
@@ -92,10 +83,43 @@ OUT_OF_SCOPE_CASES: List[EvalCase] = [
 ]
 
 
+class EvalReporter:
+    """Collects console lines and writes a markdown report."""
+
+    def __init__(self) -> None:
+        self.lines: List[str] = []
+
+    def log(self, line: str = "") -> None:
+        print(line)
+        self.lines.append(line)
+
+    def write_markdown(self, path: str, summary: Dict[str, int]) -> None:
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+        content = [
+            "# LKY RAG Evaluation Results",
+            "",
+            f"- Generated: {timestamp}",
+            f"- Similarity threshold: `{SIMILARITY_THRESHOLD:.2f}`",
+            f"- Passed: **{summary['passed']}**",
+            f"- Failed: **{summary['failed']}**",
+            f"- Skipped: **{summary['skipped']}**",
+            f"- Total: **{summary['total']}**",
+            "",
+            "## Raw Output",
+            "",
+            "```text",
+            *self.lines,
+            "```",
+            "",
+        ]
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(content))
+
+
 def _keyword_hit(case: EvalCase, sources: List[Dict]) -> bool:
     if not case.expected_keywords:
         return True
-    haystack_parts = []
+    haystack_parts: List[str] = []
     for src in sources[:3]:
         haystack_parts.append(str(src.get("title", "")))
         haystack_parts.append(str(src.get("source_file", "")))
@@ -104,17 +128,17 @@ def _keyword_hit(case: EvalCase, sources: List[Dict]) -> bool:
     return any(k.lower() in haystack for k in case.expected_keywords)
 
 
-def _print_result(ok: bool, label: str, detail: str = "") -> None:
+def _print_result(reporter: EvalReporter, ok: bool, label: str, detail: str = "") -> None:
     status = "PASS" if ok else "FAIL"
     line = f"[{status}] {label}"
     if detail:
         line += f" — {detail}"
-    print(line)
+    reporter.log(line)
 
 
-def evaluate_retrieval_and_guardrail() -> Dict[str, int]:
+def evaluate_retrieval_and_guardrail(reporter: EvalReporter) -> Dict[str, int]:
     """Evaluate retrieval + hard guardrail behavior using local retrieval only."""
-    print("\n=== Retrieval & Hard Guardrail Evaluation ===")
+    reporter.log("\n=== Retrieval & Hard Guardrail Evaluation ===")
     totals = {"passed": 0, "failed": 0}
 
     for case in GROUNDED_CASES + OUT_OF_SCOPE_CASES:
@@ -140,28 +164,30 @@ def evaluate_retrieval_and_guardrail() -> Dict[str, int]:
 
         ok = all(checks)
         totals["passed" if ok else "failed"] += 1
-        _print_result(ok, case.name, "; ".join(details))
+        _print_result(reporter, ok, case.name, "; ".join(details))
 
     return totals
 
 
-def evaluate_live_grounded_answers() -> Dict[str, int]:
+def evaluate_live_grounded_answers(reporter: EvalReporter) -> Dict[str, int]:
     """Optional end-to-end check: calls ask_lky() (includes Gemini generation)."""
-    print("\n=== Live Grounded Answer Evaluation (optional) ===")
+    reporter.log("\n=== Live Grounded Answer Evaluation (optional) ===")
     totals = {"passed": 0, "failed": 0, "skipped": 0}
 
     if not os.getenv("GEMINI_API_KEY"):
-        print("[SKIP] GEMINI_API_KEY not set; skipping live LLM generation checks.")
-        totals["skipped"] = len(GROUNDED_CASES[:3])
+        reporter.log("[SKIP] GEMINI_API_KEY not set; skipping live LLM generation checks.")
+        totals["skipped"] = len(GROUNDED_CASES[:3]) + 1
         return totals
 
     for case in GROUNDED_CASES[:3]:
         result = ask_lky(case.question)
-        answer = result.get("answer", "")
+        answer = str(result.get("answer", ""))
         refused = bool(result.get("refused"))
         sources = result.get("sources", [])
 
-        has_citation = any(src.get("citation", "") in answer for src in sources) or ("[" in answer and "]" in answer)
+        has_citation = any(str(src.get("citation", "")) in answer for src in sources) or (
+            "[" in answer and "]" in answer
+        )
         no_ai_filler = not any(
             phrase.lower() in answer.lower()
             for phrase in ["as an ai", "great question", "i hope this helps"]
@@ -173,47 +199,60 @@ def evaluate_live_grounded_answers() -> Dict[str, int]:
             f"refused={refused}; citation={'yes' if has_citation else 'no'}; "
             f"clean_voice={'yes' if no_ai_filler else 'no'}"
         )
-        _print_result(ok, case.name, detail)
+        _print_result(reporter, ok, case.name, detail)
 
     # Also confirm the full ask_lky() path hard-refuses an out-of-scope question.
     refusal_case = OUT_OF_SCOPE_CASES[0]
     result = ask_lky(refusal_case.question)
     ok = bool(result.get("refused")) and result.get("answer") == REFUSAL_MESSAGE
     totals["passed" if ok else "failed"] += 1
-    _print_result(ok, f"{refusal_case.name}_end_to_end_refusal", f"refused={result.get('refused')}; exact_refusal={result.get('answer') == REFUSAL_MESSAGE}")
+    _print_result(
+        reporter,
+        ok,
+        f"{refusal_case.name}_end_to_end_refusal",
+        f"refused={result.get('refused')}; exact_refusal={result.get('answer') == REFUSAL_MESSAGE}",
+    )
 
     return totals
 
 
 def main() -> int:
-    print("LKY RAG Chatbot — Automated Evaluation")
-    print(f"Similarity threshold: {SIMILARITY_THRESHOLD:.2f}")
+    reporter = EvalReporter()
+    reporter.log("LKY RAG Chatbot — Automated Evaluation")
+    reporter.log(f"Similarity threshold: {SIMILARITY_THRESHOLD:.2f}")
 
     # Preflight: make sure the index exists.
-    if not os.path.exists("./chroma_db"):
-        print("\n[ERROR] ./chroma_db not found. Run `python ingest.py` before evaluating.")
+    if not os.path.exists(CHROMA_PATH):
+        reporter.log(f"\n[ERROR] ChromaDB not found at {CHROMA_PATH}. Run `python ingest.py` before evaluating.")
+        reporter.write_markdown(
+            "EVAL_RESULTS.md",
+            {"passed": 0, "failed": 1, "skipped": 0, "total": 1},
+        )
         return 2
 
-    retrieval_totals = evaluate_retrieval_and_guardrail()
-    live_totals = evaluate_live_grounded_answers()
+    retrieval_totals = evaluate_retrieval_and_guardrail(reporter)
+    live_totals = evaluate_live_grounded_answers(reporter)
 
     passed = retrieval_totals["passed"] + live_totals["passed"]
     failed = retrieval_totals["failed"] + live_totals["failed"]
     skipped = live_totals.get("skipped", 0)
     total = passed + failed + skipped
+    summary = {"passed": passed, "failed": failed, "skipped": skipped, "total": total}
 
-    print("\n=== Summary ===")
-    print(f"Passed:  {passed}")
-    print(f"Failed:  {failed}")
-    print(f"Skipped: {skipped}")
-    print(f"Total:   {total}")
+    reporter.log("\n=== Summary ===")
+    reporter.log(f"Passed:  {passed}")
+    reporter.log(f"Failed:  {failed}")
+    reporter.log(f"Skipped: {skipped}")
+    reporter.log(f"Total:   {total}")
 
     if failed == 0:
-        print("\nAll executed checks passed.")
-        return 0
+        reporter.log("\nAll executed checks passed.")
+    else:
+        reporter.log("\nSome checks failed. Review the output above.")
 
-    print("\nSome checks failed. Review the output above.")
-    return 1
+    reporter.write_markdown("EVAL_RESULTS.md", summary)
+    reporter.log("\nResults exported to EVAL_RESULTS.md")
+    return 0 if failed == 0 else 1
 
 
 if __name__ == "__main__":

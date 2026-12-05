@@ -21,3 +21,9 @@ chroma_db/
 # OS Generated
 .DS_Store
 Thumbs.db
+
+# Local tool state
+.commandcode/
+
+# Generated evaluation report
+EVAL_RESULTS.md

@@ -1,38 +1,63 @@
-# 🇸🇬 LKY RAG Chatbot – Grounded Persona AI
+# LKY RAG Chatbot
 
-A Retrieval-Augmented Generation (RAG) chatbot that answers questions in **Lee Kuan Yew's voice**, grounded in real historical speech transcripts. It is designed to be **strictly source-bound**: when the record is weak or off-topic, the system refuses instead of guessing.
+A Retrieval-Augmented Generation (RAG) chatbot that answers questions in the voice of Lee Kuan Yew, grounded in a local corpus of historical speeches and interview transcripts.
 
-This fork upgrades the original project with a reusable RAG API, a broader multi-decade starter corpus, a clean Streamlit chat UI, and an automated evaluation suite.
+The app is designed to stay source-bound: it retrieves relevant transcript chunks from ChromaDB, applies a hard similarity guardrail, and only generates an answer when the retrieved record is strong enough. When the question is off-topic or unsupported, it refuses instead of guessing.
 
-## What’s included
+## Features
 
-- **Grounded persona RAG**: `BAAI/bge-small-en-v1.5` embeddings + ChromaDB retrieval + Gemini (`gemini-3.1-flash-lite`) generation.
-- **Hard refusal guardrail**: if the top retrieved similarity score is `< 0.30`, the app returns a refusal **without calling the LLM**.
-- **Authentic voice constraints**: pragmatic, unsentimental, direct, structured; no “As an AI” / assistant filler.
-- **Exact citations**: grounded answers cite sources as `[Speech Title, YYYY-MM-DD]`.
-- **Reusable Python API**: `ask_lky(question: str) -> {answer, sources, max_score, refused}`.
-- **Expanded ingestion**: parses `.txt`, `.md`, and `.pdf` from `data/` and extracts title/date metadata.
-- **Seed corpus (out of the box)**: 5 starter transcripts spanning 1965–2009, plus the original 1965 PDFs.
-- **Streamlit web UI**: chat interface with sample questions and a retrieval/guardrail inspector.
-- **Automated evaluation**: `evaluate.py` checks guardrail behavior and (optionally) live grounded answers.
+- **Grounded answers only**: responses are generated from retrieved transcript excerpts.
+- **Hard refusal guardrail**: if top similarity is below `0.30`, the app refuses without calling the LLM.
+- **Cited responses**: grounded answers include exact citations in `[Speech Title, YYYY-MM-DD]` format.
+- **Local retrieval stack**: `BAAI/bge-small-en-v1.5` embeddings + persistent ChromaDB.
+- **Gemini generation**: uses `gemini-3.1-flash-lite` for grounded answer generation.
+- **Streamlit UI**: chat interface with sample questions and a retrieval/guardrail debug panel.
+- **CLI + evaluation suite**: quick terminal chat and automated checks for retrieval/refusal behavior.
 
-## Project structure
+## How It Works
+
+```mermaid
+flowchart TD
+    A[User question] --> B[Embed query<br/>BAAI/bge-small-en-v1.5]
+    B --> C[Retrieve top chunks<br/>ChromaDB]
+    C --> D{Top similarity >= 0.30?}
+    D -- No --> E[Return refusal<br/>No LLM call]
+    D -- Yes --> F[Build grounded context]
+    F --> G[Gemini generates answer<br/>LKY persona + rules]
+    G --> H[Answer + exact citations]
+    E --> I[UI / CLI output]
+    H --> I
+```
+
+## Project Structure
 
 ```text
 lky-chatbot/
-├── app.py                     # Streamlit web chat UI
+├── app.py                     # Streamlit entrypoint
+├── ingest.py                  # CLI ingestion entrypoint
+├── retrieve_and_generate.py   # CLI + backwards-compatible RAG exports
 ├── evaluate.py                # Automated evaluation suite
-├── ingest.py                  # Parse/chunk/embed transcripts into ChromaDB
-├── retrieve_and_generate.py   # RAG retrieval + hard guardrail + Gemini generation
-├── requirements.txt           # Python dependencies
-├── README.md
+├── requirements.txt
 ├── .env.example
-├── data/                      # Source transcripts (.txt/.md/.pdf)
+├── data/                      # Transcript corpus (.txt, .md, .pdf)
 ├── assets/                    # Demo screenshots
-└── chroma_db/                 # Local vector DB (generated, gitignored)
+├── chroma_db/                 # Local vector index (generated)
+└── src/
+    ├── config.py              # Paths, model names, thresholds, constants
+    ├── prompts/
+    │   └── lky_persona.py     # System prompt and evaluation prompt
+    ├── ingestion/
+    │   ├── parser.py          # File parsing, cleaning, metadata extraction
+    │   └── indexer.py         # Chunking, embedding, Chroma indexing
+    ├── rag/
+    │   ├── retriever.py       # Cached model/collection loading + retrieval
+    │   ├── guardrail.py       # Similarity threshold guardrail
+    │   └── generator.py       # Gemini generation + ask_lky() orchestration
+    └── ui/
+        └── components.py      # Streamlit UI components
 ```
 
-## Quick start
+## Setup
 
 ### 1. Install dependencies
 
@@ -40,7 +65,7 @@ lky-chatbot/
 python -m venv venv
 # Windows
 venv\Scripts\activate
-# Mac/Linux
+# macOS/Linux
 # source venv/bin/activate
 
 pip install -r requirements.txt
@@ -54,7 +79,7 @@ Create a `.env` file (or copy `.env.example`):
 GEMINI_API_KEY=your_gemini_api_key_here
 ```
 
-> `GEMINI_API_KEY` is required for generated answers. Retrieval/guardrail logic still works locally, and the evaluation suite can run its retrieval checks without it.
+`GEMINI_API_KEY` is required for generated answers. Retrieval and guardrail checks can still run locally.
 
 ### 3. Build the vector index
 
@@ -62,110 +87,75 @@ GEMINI_API_KEY=your_gemini_api_key_here
 python ingest.py
 ```
 
-This reads supported transcripts from `data/`, cleans them, chunks them, embeds them with `BAAI/bge-small-en-v1.5` (`passage:` prefix), and stores vectors in `./chroma_db`.
+This reads supported transcripts from `data/`, cleans and chunks them, creates embeddings with the BGE `passage:` prefix, and stores them in `./chroma_db`.
 
-### 4. Run the web UI (recommended)
+## Usage
+
+### Run the Streamlit app
 
 ```bash
 streamlit run app.py
 ```
 
-The UI includes:
-- sample grounded questions,
-- an out-of-scope question to trigger the guardrail,
-- chat history,
-- a collapsible **“🔍 RAG Retrieval & Guardrail”** panel showing top similarity score and retrieved chunks.
+The UI includes sample questions, chat history, and a **“🔍 RAG Retrieval & Guardrail”** panel that shows the top similarity score and retrieved chunks.
 
-### 5. Run the CLI
+### Run the CLI
 
 ```bash
 python retrieve_and_generate.py
 ```
 
-## How the RAG guardrail works
-
-1. **Embed the question** with the BGE query prefix (`query: ...`).
-2. **Retrieve top chunks** from ChromaDB (`n_results=8`).
-3. **Compute top similarity** as `1 - cosine_distance`.
-4. **Hard refusal guardrail**: if top similarity `< 0.30`, return the refusal immediately (no LLM call).
-5. **Grounded generation**: otherwise pass the top chunks to Gemini (`gemini-3.1-flash-lite`) with a strict LKY persona prompt and require exact `[Speech Title, YYYY-MM-DD]` citations.
-
-Default refusal:
-
-```text
-I have not addressed this specific matter in my public speeches or writings, and I do not speculate without facts.
-```
-
-## Reusable Python API
-
-```python
-from retrieve_and_generate import ask_lky
-
-result = ask_lky("Why was meritocracy important to Singapore?")
-# {
-#   "answer": "... [Speech Title, YYYY-MM-DD]",
-#   "sources": [...],      # retrieved chunks with score/metadata
-#   "max_score": 0.52,
-#   "refused": False
-# }
-```
-
-## Seed corpus (starter transcripts)
-
-The `data/` folder includes 5 curated starter `.txt` transcripts so the app works immediately after ingestion:
-
-1. `1965-08-09_Separation_Press_Conference.txt` — independence and survival of a small nation
-2. `1971-04-26_Commonwealth_Speech_Meritocracy.txt` — meritocracy, clean government, anti-corruption
-3. `1984-08-19_National_Day_Rally_Bilingualism.txt` — education, bilingualism, pragmatism
-4. `2000-10-01_From_Third_World_to_First_Excerpts.txt` — rule of law, economic strategy, talent
-5. `2009-10-27_US_China_Geopolitics_Speech.txt` — US-China balance and small-state diplomacy
-
-It also keeps the original 1965 NAS PDF transcripts from the upstream project.
-
-### Adding your own transcripts
-
-Drop `.txt`, `.md`, or `.pdf` files into `data/` and rerun `python ingest.py`.
-
-For best metadata extraction, use filenames like:
-
-```text
-YYYY-MM-DD_Speech_Title.txt
-```
-
-Or include a simple header at the top of text files:
-
-```text
-Title: Speech Title Here
-Date: 1971-04-26
-```
-
-## Automated evaluation
-
-Run:
+### Run evaluation
 
 ```bash
 python evaluate.py
 ```
 
-The suite checks:
-- **Retrieval/guardrail**: grounded questions retrieve on-theme sources above the threshold; out-of-scope questions fall below it.
-- **Hard refusal behavior**: out-of-scope prompts trigger the refusal path.
-- **Live grounded answers (optional)**: when `GEMINI_API_KEY` is set, verifies grounded responses include citations and avoid AI filler.
+The evaluation suite checks:
+- grounded questions retrieve on-theme sources above the threshold,
+- out-of-scope questions trigger the hard refusal guardrail,
+- live grounded answers (when `GEMINI_API_KEY` is set) include citations and avoid assistant filler.
 
-## Demo screenshots
+## Python API
 
-**ss1 - Grounded question success**  
-![ss1 - Grounded question success](assets/ss1.png)
+```python
+from retrieve_and_generate import ask_lky
 
-**ss2 - Hard guardrail refusal**  
-![ss2 - Hard guardrail refusal](assets/ss2.png)
+result = ask_lky("Why did Lee Kuan Yew emphasize integrity in government?")
+# {
+#   "answer": "... [Speech Title, YYYY-MM-DD]",
+#   "sources": [...],
+#   "max_score": 0.62,
+#   "refused": False
+# }
+```
 
-## Notes on sources & safety
+## Corpus Notes
 
-- **Data source**: public-domain/open historical transcripts (including NAS speech material in the original corpus).
-- **Safety property**: the hard refusal guardrail prevents unsupported persona answers when retrieval confidence is low.
-- **Limitation**: this is a persona-grounded demo, not a complete historical archive or a scholarly citation system.
+- The `data/` directory contains the transcript corpus used for retrieval (`.txt`/`.md`/`.pdf`).
+- For best metadata extraction, use filenames like `YYYY-MM-DD_Speech_Title.txt` or include `Title:` / `Date:` headers in text files.
+- After adding or changing corpus files, rebuild the index with `python ingest.py`.
 
-## License
+## Guardrail
 
-Uses public-domain/open source materials for educational and demonstration purposes. See upstream repository context for original project history.
+Default refusal message:
+
+```text
+I have not addressed this specific matter in my public speeches or writings, and I do not speculate without facts.
+```
+
+This refusal is returned when retrieval confidence is too low (top similarity `< 0.30`).
+
+## Screenshots
+
+**Grounded answer**  
+![Grounded answer](assets/ss1.png)
+
+**Guardrail refusal**  
+![Guardrail refusal](assets/ss2.png)
+
+## Notes
+
+- This is a portfolio/demo project, not a complete historical archive.
+- Answers should be interpreted as grounded generations constrained by retrieved transcript excerpts.
+- The local Chroma index (`chroma_db/`) is generated and ignored by git.
