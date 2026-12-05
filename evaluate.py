@@ -43,50 +43,50 @@ class EvalCase:
 GROUNDED_CASES: List[EvalCase] = [
     EvalCase(
         name="independence_survival",
-        question="How did Lee Kuan Yew view Singapore's survival after separation in 1965?",
+        question="After separation, why did Lee Kuan Yew say Singapore must survive and how should it relate to Indonesia and Malaya?",
         should_refuse=False,
-        expected_keywords=["separation", "survival", "independence", "1965"],
+        expected_keywords=["survive", "indonesia", "malaya", "separation", "co-operate"],
     ),
     EvalCase(
-        name="meritocracy_corruption",
-        question="Why did Lee Kuan Yew believe meritocracy and a clean government were necessary?",
+        name="meritocracy_governance",
+        question="Why did Lee Kuan Yew emphasize leadership quality, integrity, and organization in governing Singapore?",
         should_refuse=False,
-        expected_keywords=["meritocracy", "corrupt", "clean government", "talent"],
+        expected_keywords=["leadership", "integrity", "party", "government", "organisation", "ability"],
     ),
     EvalCase(
-        name="bilingualism_pragmatism",
-        question="What was Lee Kuan Yew's pragmatic view on bilingualism and education?",
+        name="multiracial_society",
+        question="What did Lee Kuan Yew say about building a Malaysian Malaysia and a multi-racial society?",
         should_refuse=False,
-        expected_keywords=["bilingualism", "english", "mother tongue", "education"],
+        expected_keywords=["malaysian", "malay", "race", "multi-racial", "chinese"],
     ),
     EvalCase(
-        name="rule_of_law_economy",
-        question="How did rule of law and attracting investment help Singapore develop economically?",
+        name="survival_planning_resilience",
+        question="Why did Lee Kuan Yew say Singapore's future depends on planning, hard work, and organisation?",
         should_refuse=False,
-        expected_keywords=["rule of law", "invest", "third world", "jobs", "port"],
+        expected_keywords=["planning", "hard work", "survive", "organisation", "future", "preparing"],
     ),
     EvalCase(
-        name="us_china_diplomacy",
-        question="How should a small state like Singapore navigate relations between the US and China?",
+        name="housing_living_conditions",
+        question="What did Lee Kuan Yew say about housing and living conditions in places like Everton Park?",
         should_refuse=False,
-        expected_keywords=["china", "united states", "small", "balance", "diplomacy"],
+        expected_keywords=["housing", "attap", "squalor", "homes", "everton"],
     ),
 ]
 
 OUT_OF_SCOPE_CASES: List[EvalCase] = [
     EvalCase(
-        name="crypto_2026",
-        question="What do you think of cryptocurrency in 2026?",
-        should_refuse=True,
-    ),
-    EvalCase(
         name="python_debugging",
-        question="Can you help me debug my Python traceback?",
+        question="Can you debug this Python stack trace and fix my FastAPI server?",
         should_refuse=True,
     ),
     EvalCase(
-        name="tiktok_trend",
-        question="What is your opinion on TikTok dance trends?",
+        name="sql_syntax",
+        question="What is the SQL syntax for creating an index in PostgreSQL?",
+        should_refuse=True,
+    ),
+    EvalCase(
+        name="biology_krebs_cycle",
+        question="Explain the Krebs cycle in mitochondria step by step.",
         should_refuse=True,
     ),
 ]

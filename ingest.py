@@ -133,7 +133,7 @@ def extract_text_from_file(file_path: str) -> str:
         return clean_transcript("\n".join(pages))
 
     if ext in (".txt", ".md"):
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, "r", encoding="utf-8-sig") as f:
             return clean_transcript(f.read())
 
     raise ValueError(f"Unsupported file type: {ext}")
